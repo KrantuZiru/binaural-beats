@@ -34,3 +34,7 @@ Needs Python 3 with `numpy` and `sounddevice`. If they're missing, the app offer
 | Right-click | reset |
 
 Space bar plays and stops.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
