@@ -1,0 +1,39 @@
+# Pushing a tag like v1.0.0 builds BinauralBeats.exe and publishes it as a release.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements-build.txt
+      - name: Tag matches the version in the code
+        shell: bash
+        run: grep -qxF "__version__ = \"${GITHUB_REF_NAME#v}\"" <(tr -d '\r' < binaural_beats.pyw)
+      - name: Build
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name BinauralBeats \
+            --icon binaural_beats.ico --add-data "binaural_beats.ico;." binaural_beats.pyw
+          (cd dist && sha256sum BinauralBeats.exe > BinauralBeats.exe.sha256)
+      - name: The exe starts
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\BinauralBeats.exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "hung" }
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/BinauralBeats.exe dist/BinauralBeats.exe.sha256 \
+            --verify-tag --title "Binaural Beats ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md

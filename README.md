@@ -7,7 +7,15 @@ A small desktop app that plays binaural beats in real time. You tune it with rot
 - Presets for the Delta, Theta, Alpha, Beta and Gamma bands.
 - Export a WAV of any length (1–180 min) with fade in/out.
 
-## Run
+![The app window](screenshot.png)
+
+## Download
+
+Get **BinauralBeats.exe** from the [latest release](https://github.com/KrantuZiru/binaural-beats/releases/latest) and run it. There's nothing to install.
+
+The exe isn't code-signed, so Windows SmartScreen may warn about an unknown publisher. GitHub builds it from this source ([workflow](.github/workflows/release.yml)).
+
+## Run from source
 
 ```
 pythonw binaural_beats.pyw

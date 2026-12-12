@@ -25,7 +25,9 @@ import queue
 import threading
 import wave
 import tkinter as tk
-from tkinter import messagebox, simpledialog, filedialog
+from tkinter import messagebox, simpledialog, filedialog, ttk
+
+__version__ = "1.0.0"
 
 
 # ----------------------------------------------------------------------------
@@ -55,6 +57,12 @@ def _ensure_deps():
 
     root = tk.Tk()
     root.withdraw()
+    if getattr(sys, "frozen", False):
+        messagebox.showerror("Broken download",
+                             "This copy is missing: " + ", ".join(missing)
+                             + "\n\nPlease download the app again.")
+        root.destroy()
+        sys.exit(1)
     if not messagebox.askyesno(
         "Missing packages",
         "This app needs: " + ", ".join(missing) + "\n\nInstall them now with pip?",
@@ -237,29 +245,134 @@ class AudioEngine:
 
 
 # ----------------------------------------------------------------------------
+# Look: the same orange-on-dark-grey scheme as BunnyBot and Burrow
+# ----------------------------------------------------------------------------
+BG = "#3f3f3f"          # window grey
+FIELD = "#262626"       # readouts, entry fields
+FG = "#f2f2f2"
+DIM = "#b9b9b9"         # hint text
+BTN = "#4d4d4d"         # button face
+BTN_HOT = "#5e5e5e"
+LIGHT = "#7a7a7a"       # bevel highlight
+SHADOW = "#242424"      # bevel shadow
+EDGE = "#151515"
+ORANGE = "#ff9a1a"
+SELECT = "#c85a00"
+ACCENT = "#ffb04a"
+GOOD = "#7fd684"
+GRAD = ("#9a3600", "#ffa31a")   # title gradient, left to right
+
+
+def blend(t):
+    """Colour at t (0..1) along the title gradient."""
+    a, b = (tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in GRAD)
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def ui_scale(widget):
+    """1.0 at 100% display scaling, 1.5 at 150%..."""
+    return max(1.0, widget.winfo_fpixels("1i") / 96.0)
+
+
+def apply_theme(root):
+    st = ttk.Style(root)
+    st.theme_use("clam")        # the native Windows theme ignores colours
+    st.configure(".", background=BG, foreground=FG, fieldbackground=FIELD, troughcolor=SHADOW,
+                 bordercolor=EDGE, lightcolor=LIGHT, darkcolor=SHADOW, focuscolor=ORANGE,
+                 selectbackground=SELECT, selectforeground="#ffffff", insertcolor=FG,
+                 arrowcolor=FG, font=("Segoe UI", 10))
+    st.configure("TButton", background=BTN, padding=(8, 4))
+    st.map("TButton", background=[("pressed", "#383838"), ("active", BTN_HOT)],
+           lightcolor=[("pressed", SHADOW)], darkcolor=[("pressed", LIGHT)])
+    st.configure("Play.TButton", background=ORANGE, foreground="#1c1c1c", lightcolor="#ffc56e",
+                 darkcolor=SELECT, font=("Segoe UI", 10, "bold"))
+    st.map("Play.TButton", background=[("pressed", "#e07f00"), ("active", "#ffad42")],
+           lightcolor=[("pressed", SELECT)], darkcolor=[("pressed", "#ffc56e")])
+    st.configure("Stop.TButton", font=("Segoe UI", 10, "bold"))
+    st.configure("TSpinbox", background=BTN, lightcolor=FIELD, darkcolor=FIELD)
+    st.map("TSpinbox", bordercolor=[("focus", ORANGE)], lightcolor=[("focus", ORANGE)],
+           darkcolor=[("focus", ORANGE)])
+    st.configure("TLabelframe", background=BG, bordercolor=EDGE, lightcolor=LIGHT,
+                 darkcolor=SHADOW)
+    st.configure("TLabelframe.Label", background=BG, foreground=ACCENT)
+    st.configure("Dim.TLabel", foreground=DIM, font=("Segoe UI", 9))
+
+    # classic Tk widgets (the type-a-value pop-up) read these
+    for pattern, value in (("*background", BG), ("*foreground", FG),
+                           ("*selectBackground", SELECT), ("*selectForeground", "#ffffff"),
+                           ("*insertBackground", FG), ("*highlightBackground", BG),
+                           ("*highlightColor", ORANGE), ("*activeBackground", SELECT),
+                           ("*activeForeground", "#ffffff")):
+        root.option_add(pattern, value, 60)
+    root.option_add("*Entry.background", FIELD, 70)
+    root.option_add("*Button.background", BTN, 70)
+    root.configure(bg=BG)
+    root.bind_class("Tk", "<Map>", lambda e: color_caption(e.widget, "#2b2b2b"), add="+")
+    root.bind_class("Toplevel", "<Map>", lambda e: color_caption(e.widget, SELECT), add="+")
+
+
+def color_caption(win, color):
+    """Colour the real Windows title bar (Windows 11; older versions ignore it)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, dwm = ctypes.windll.user32, ctypes.windll.dwmapi
+        user32.GetParent.restype = wintypes.HWND
+        user32.GetParent.argtypes = [wintypes.HWND]
+        hwnd = user32.GetParent(win.winfo_id())
+        if not hwnd:
+            return
+        for attr, c in ((35, color), (36, "#ffffff"), (34, EDGE)):  # caption, its text, border
+            cr, cg, cb = (int(c[i:i + 2], 16) for i in (1, 3, 5))
+            val = ctypes.c_int(cr | (cg << 8) | (cb << 16))
+            dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), attr, ctypes.byref(val), 4)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class TitleBar(tk.Canvas):
+    """The orange gradient strip across the top."""
+
+    def __init__(self, master, title, note):
+        super().__init__(master, height=int(44 * ui_scale(master)), bg=GRAD[1],
+                         highlightthickness=0, bd=0)
+        self._title, self._note = title, note
+        self.bind("<Configure>", self._paint)
+
+    def _paint(self, e):
+        w, h = e.width, e.height
+        self.delete("all")
+        row = " ".join(blend(i / max(1, w - 1)) for i in range(w))
+        self._img = tk.PhotoImage(master=self, width=w, height=h)
+        self._img.put("{" + row + "}", to=(0, 0, w, h))
+        self.create_image(0, 0, anchor="nw", image=self._img)
+        self.create_line(0, h - 1, w, h - 1, fill=EDGE)
+        self.create_text(14, h // 2, anchor="w", text=self._title, fill="#ffffff",
+                         font=("Segoe UI", 14, "bold"))
+        self.create_text(w - 14, h // 2, anchor="e", text=self._note, fill="#1c1c1c",
+                         font=("Segoe UI", 10, "bold"))
+
+
+# ----------------------------------------------------------------------------
 # Knob widget
 # ----------------------------------------------------------------------------
-BG = "#14161b"
-PANEL = "#1c1f26"
-TRACK = "#2b2f39"
-TEXT = "#e6e8ee"
-SUBTEXT = "#8a90a0"
-
-
 class Knob(tk.Canvas):
     START_ANGLE = 225   # degrees (tk: counter-clockwise from 3 o'clock)
     SWEEP = 270
 
     def __init__(self, master, label, vmin, vmax, value, unit="", log=False,
-                 fmt="{:.1f}", color="#5ac8fa", command=None, size=128):
+                 fmt="{:.1f}", command=None, size=128, centered=False):
         # scale with display DPI so the text (which Tk scales) still fits
-        size = int(size * max(1.0, master.winfo_fpixels("1i") / 96.0))
-        self.scale = size / 128.0
-        super().__init__(master, width=size, height=size + int(26 * self.scale), bg=PANEL,
+        self.zoom = ui_scale(master)
+        size = int(size * self.zoom)
+        super().__init__(master, width=size, height=size + int(20 * self.zoom), bg=BG,
                          highlightthickness=0, cursor="sb_v_double_arrow")
         self.label, self.unit, self.fmt = label, unit, fmt
         self.vmin, self.vmax, self.log = vmin, vmax, log
-        self.color, self.command, self.size = color, command, size
+        self.command, self.size = command, size
+        self.origin = 0.5 if centered else 0.0   # where the lit arc starts
         self.default = value
         self.p = self._to_norm(value)
         self._drag = None
@@ -328,38 +441,45 @@ class Knob(tk.Canvas):
             self.set(v)
 
     # -- drawing ---------------------------------------------------------
+    def _arc(self, box, lo, hi, color, width):
+        self.create_arc(*box, start=self.START_ANGLE - self.SWEEP * lo,
+                        extent=-self.SWEEP * (hi - lo), style="arc", outline=color, width=width)
+
     def _draw(self):
         self.delete("all")
-        s = self.size
-        k = self.scale
-        pad = 14 * k
-        x0, y0, x1, y1 = pad, pad, s - pad, s - pad
-        cx, cy = s / 2, s / 2
+        s, k = self.size, self.zoom
+        pad = 12 * k
+        box = (pad, pad, s - pad, s - pad)
+        c = s / 2
 
-        self.create_arc(x0, y0, x1, y1, start=self.START_ANGLE, extent=-self.SWEEP,
-                        style="arc", outline=TRACK, width=8 * k)
-        if self.p > 0.001:
-            self.create_arc(x0, y0, x1, y1, start=self.START_ANGLE,
-                            extent=-self.SWEEP * self.p, style="arc",
-                            outline=self.color, width=8 * k)
+        self._arc(box, 0, 1, EDGE, 10 * k)
+        self._arc(box, 0.002, 0.998, FIELD, 8 * k)
+        # lit part: the title gradient, wrapped around the dial
+        lo, hi = sorted((self.origin, self.p))
+        steps = 30
+        for i in reversed(range(steps)):    # each over the last, from lo, so no seams show
+            end = min(hi, (i + 1) / steps)
+            if i / steps < hi and end - lo > 0.0005:
+                self._arc(box, lo, end, blend((i + 0.5) / steps), 8 * k)
 
-        r_in = (s - 2 * pad) / 2 - 14 * k
-        self.create_oval(cx - r_in, cy - r_in, cx + r_in, cy + r_in,
-                         fill="#252932", outline="#323743", width=2 * k)
+        # bevelled cap: light from the top left
+        rad = c - pad - 10 * k
+        cap = (c - rad, c - rad, c + rad, c + rad)
+        self.create_oval(*cap, fill=BTN, outline=EDGE, width=3 * k)
+        self.create_arc(*cap, start=45, extent=180, style="arc", outline=LIGHT, width=1.5 * k)
+        self.create_arc(*cap, start=225, extent=180, style="arc", outline=SHADOW, width=1.5 * k)
 
         ang = math.radians(self.START_ANGLE - self.SWEEP * self.p)
-        px = cx + math.cos(ang) * (r_in - 6 * k)
-        py = cy - math.sin(ang) * (r_in - 6 * k)
-        self.create_line(cx + math.cos(ang) * (r_in - 22 * k), cy - math.sin(ang) * (r_in - 22 * k),
-                         px, py, fill=self.color, width=3 * k, capstyle="round")
+        dx, dy = math.cos(ang), -math.sin(ang)
+        r0, r1 = rad - 10 * k, rad - 4 * k
+        self.create_line(c + dx * r0, c + dy * r0, c + dx * r1, c + dy * r1,
+                         fill=ORANGE, width=4 * k, capstyle="round")
 
-        self.create_text(cx, cy + 4 * k, text=self.fmt.format(self.value),
-                         fill=TEXT, font=("Segoe UI", 12, "bold"))
+        self.create_text(c, c - (4 * k if self.unit else 0), text=self.fmt.format(self.value),
+                         fill=FG, font=("Segoe UI", 11, "bold"))
         if self.unit:
-            self.create_text(cx, cy + 20 * k, text=self.unit, fill=SUBTEXT,
-                             font=("Segoe UI", 8))
-        self.create_text(cx, s + 10 * k, text=self.label.upper(), fill=SUBTEXT,
-                         font=("Segoe UI", 9, "bold"))
+            self.create_text(c, c + 12 * k, text=self.unit, fill=DIM, font=("Segoe UI", 8))
+        self.create_text(c, s + 6 * k, text=self.label, fill=FG, font=("Segoe UI", 10))
 
 
 # ----------------------------------------------------------------------------
@@ -373,6 +493,15 @@ PRESETS = [
     ("Beta", 250.0, 18.0, "13-30 Hz  ·  alert, active"),
     ("Gamma", 300.0, 40.0, "30-50 Hz  ·  high-level processing"),
 ]
+
+
+HELP = "Drag a knob to turn it. Shift: fine. Double-click: type. Right-click: reset. Space: play."
+MAX_MINUTES = 180
+
+
+def resource(name):
+    """A file that ships with the app: next to the script, or unpacked by the exe."""
+    return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), name)
 
 
 def band_name(beat):
@@ -393,120 +522,99 @@ class App:
         self.engine = AudioEngine()
         self.synth = self.engine.synth
 
-        root.title("Binaural Beat Generator")
-        root.configure(bg=BG)
+        apply_theme(root)
+        root.title("Binaural Beats")
         root.resizable(False, False)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
+        try:
+            root.iconbitmap(default=resource("binaural_beats.ico"))
+        except tk.TclError:
+            pass    # no icon file next to the script, or not on Windows
 
-        # -- header --------------------------------------------------------
-        hdr = tk.Frame(root, bg=BG)
-        hdr.pack(fill="x", padx=18, pady=(14, 4))
-        tk.Label(hdr, text="BINAURAL", bg=BG, fg="#5ac8fa",
-                 font=("Segoe UI", 18, "bold")).pack(side="left")
-        tk.Label(hdr, text=" BEATS", bg=BG, fg=TEXT,
-                 font=("Segoe UI", 18)).pack(side="left")
-        tk.Label(hdr, text="🎧 use headphones", bg=BG, fg=SUBTEXT,
-                 font=("Segoe UI", 9)).pack(side="right")
+        TitleBar(root, "Binaural Beats", "Use headphones").pack(fill="x")
+        body = ttk.Frame(root, padding=(14, 10, 14, 10))
+        body.pack(fill="both", expand=True)
 
         # -- knobs ---------------------------------------------------------
-        panel = tk.Frame(root, bg=PANEL, padx=10, pady=12)
-        panel.pack(padx=18, pady=6)
+        panel = ttk.Labelframe(body, text="Tuning", padding=(8, 6))
+        panel.pack(fill="x")
 
-        self.k_carrier = Knob(panel, "Carrier", 40, 1000, 200, "Hz", log=True,
-                              fmt="{:.1f}", color="#5ac8fa",
+        self.k_carrier = Knob(panel, "Carrier", 40, 1000, 200, "Hz", log=True, fmt="{:.1f}",
                               command=lambda v: self._param("carrier", v))
-        self.k_beat = Knob(panel, "Beat", 0.5, 45, 10, "Hz", log=True,
-                           fmt="{:.2f}", color="#bf5af2",
+        self.k_beat = Knob(panel, "Beat", 0.5, 45, 10, "Hz", log=True, fmt="{:.2f}",
                            command=lambda v: self._param("beat", v))
         self.k_volume = Knob(panel, "Volume", 0, 100, 50, "%", fmt="{:.0f}",
-                             color="#30d158",
                              command=lambda v: self._param("volume", v / 100))
-        self.k_noise = Knob(panel, "Pink Noise", 0, 100, 0, "%", fmt="{:.0f}",
-                            color="#ff9f0a",
+        self.k_noise = Knob(panel, "Pink noise", 0, 100, 0, "%", fmt="{:.0f}",
                             command=lambda v: self._param("noise", v / 100))
-        self.k_balance = Knob(panel, "Balance", -100, 100, 0, "L ⟷ R", fmt="{:+.0f}",
-                              color="#ff6482",
+        self.k_balance = Knob(panel, "Balance", -100, 100, 0, "L / R", fmt="{:+.0f}",
+                              centered=True,
                               command=lambda v: self._param("balance", v / 100))
         for i, k in enumerate((self.k_carrier, self.k_beat, self.k_volume,
                                self.k_noise, self.k_balance)):
-            k.grid(row=0, column=i, padx=6)
+            k.grid(row=0, column=i, padx=4)
 
         # -- readout -------------------------------------------------------
-        self.readout = tk.Label(root, bg=BG, fg=TEXT, font=("Consolas", 11))
-        self.readout.pack(pady=(8, 0))
-        self.band = tk.Label(root, bg=BG, fg="#bf5af2", font=("Segoe UI", 10, "bold"))
-        self.band.pack()
+        screen = tk.Frame(body, bg=FIELD, relief="sunken", bd=2)
+        screen.pack(fill="x", pady=(10, 0))
+        self.readout = tk.Label(screen, bg=FIELD, fg=FG, font=("Consolas", 11))
+        self.readout.pack(side="left", padx=10, pady=6)
+        self.band = tk.Label(screen, bg=FIELD, fg=ORANGE, font=("Segoe UI", 10, "bold"))
+        self.band.pack(side="right", padx=10)
 
-        # -- presets -------------------------------------------------------
-        pf = tk.Frame(root, bg=BG)
-        pf.pack(pady=(10, 4))
-        tk.Label(pf, text="PRESETS", bg=BG, fg=SUBTEXT,
-                 font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
+        # -- presets and export --------------------------------------------
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(8, 0))
+        pf = ttk.Labelframe(row, text="Presets", padding=(8, 6))
+        pf.pack(side="left", fill="both", expand=True, padx=(0, 10))
         for name, c, b, desc in PRESETS:
-            btn = self._button(pf, name, lambda c=c, b=b: self._preset(c, b),
-                               bg="#262a33", width=7)
-            btn.pack(side="left", padx=3)
-            self._tooltip(btn, desc)
+            btn = self._button(pf, name, lambda c=c, b=b: self._preset(c, b), width=7)
+            btn.pack(side="left", padx=2, expand=True)
+            self._hint(btn, desc)
 
-        # -- transport -----------------------------------------------------
-        tf = tk.Frame(root, bg=BG)
-        tf.pack(pady=(10, 4))
-        self.play_btn = self._button(tf, "▶  PLAY", self._toggle, bg="#30d158",
-                                     fg="#0b1a10", width=12, bold=True)
-        self.play_btn.pack(side="left", padx=6)
-
-        tk.Label(tf, text="Export", bg=BG, fg=SUBTEXT,
-                 font=("Segoe UI", 9)).pack(side="left", padx=(18, 4))
-        self.minutes = tk.Spinbox(tf, from_=1, to=180, width=4, justify="center",
-                                  bg="#262a33", fg=TEXT, buttonbackground="#262a33",
-                                  insertbackground=TEXT, relief="flat",
-                                  font=("Segoe UI", 10))
-        self.minutes.delete(0, "end")
-        self.minutes.insert(0, "10")
+        ef = ttk.Labelframe(row, text="Export", padding=(8, 6))
+        ef.pack(side="left", fill="y")
+        self.minutes = ttk.Spinbox(ef, from_=1, to=MAX_MINUTES, width=4, justify="center",
+                                   font=("Segoe UI", 10))
+        self.minutes.set("10")
         self.minutes.pack(side="left")
-        tk.Label(tf, text="min", bg=BG, fg=SUBTEXT,
-                 font=("Segoe UI", 9)).pack(side="left", padx=(4, 6))
-        self.export_btn = self._button(tf, "💾  Save WAV", self._export,
-                                       bg="#262a33", width=12)
+        ttk.Label(ef, text="min", style="Dim.TLabel").pack(side="left", padx=(4, 8))
+        self.export_btn = self._button(ef, "Save WAV", self._export, width=11)
         self.export_btn.pack(side="left")
 
-        # -- status --------------------------------------------------------
-        self.status = tk.Label(root, text="Drag knobs · Shift = fine · Double-click = type · Right-click = reset",
-                               bg=BG, fg=SUBTEXT, font=("Segoe UI", 8))
-        self.status.pack(pady=(6, 12))
+        self.play_btn = self._button(body, "▶  Play", self._toggle, style="Play.TButton")
+        self.play_btn.pack(fill="x", pady=(10, 0), ipady=3)
 
+        # -- status --------------------------------------------------------
+        self.status = ttk.Label(body, text=HELP, style="Dim.TLabel", anchor="center")
+        self.status.pack(fill="x", pady=(8, 0))
+
+        # clicking anywhere else leaves the minutes box, so space plays again
+        root.bind("<Button-1>", lambda e: None if isinstance(e.widget, tk.Entry)
+                  else root.focus_set())
         root.bind("<space>", self._space)
         self._exporting = False
+        self._export_thread = None
         self._closing = False
         self._export_q = queue.Queue()
         self._update_readout()
+        # keep this size: a long file name in the status line must not stretch the window
+        root.update_idletasks()
+        root.geometry(f"{root.winfo_reqwidth()}x{root.winfo_reqheight()}")
 
     # -- helpers -----------------------------------------------------------
-    def _button(self, parent, text, cmd, bg, fg=TEXT, width=10, bold=False):
-        b = tk.Label(parent, text=text, bg=bg, fg=fg, width=width, pady=6,
-                     font=("Segoe UI", 10, "bold" if bold else "normal"),
-                     cursor="hand2")
-        b._bg = bg
-        b.bind("<Button-1>", lambda e: cmd())
-        b.bind("<Enter>", lambda e: b.configure(bg=self._lighten(b._bg)))
-        b.bind("<Leave>", lambda e: b.configure(bg=b._bg))
-        return b
-
     @staticmethod
-    def _lighten(hex_color, amt=24):
-        r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
-        return "#%02x%02x%02x" % tuple(min(255, x + amt) for x in (r, g, b))
+    def _button(parent, text, cmd, width=None, style="TButton"):
+        # takefocus off: space always means play/stop, never "press the focused button"
+        return ttk.Button(parent, text=text, command=cmd, width=width, style=style,
+                          takefocus=False, cursor="hand2")
 
-    def _tooltip(self, widget, text):
-        def show(_e):
-            self.status.configure(text=text, fg=TEXT)
+    def _say(self, text, color=DIM):
+        self.status.configure(text=text, foreground=color)
 
-        def hide(_e):
-            self.status.configure(
-                text="Drag knobs · Shift = fine · Double-click = type · Right-click = reset",
-                fg=SUBTEXT)
-        widget.bind("<Enter>", lambda e: (show(e), widget.configure(bg=self._lighten(widget._bg))), add="")
-        widget.bind("<Leave>", lambda e: (hide(e), widget.configure(bg=widget._bg)), add="")
+    def _hint(self, widget, text):
+        widget.bind("<Enter>", lambda e: self._say(text, ACCENT), add="+")
+        widget.bind("<Leave>", lambda e: self._say(HELP), add="+")
 
     def _param(self, key, value):
         self.synth.set(key, value)
@@ -519,7 +627,7 @@ class App:
         self.band.configure(text=f"{band_name(b)} range")
 
     def _space(self, e):
-        if isinstance(e.widget, (tk.Entry, tk.Spinbox)):
+        if isinstance(e.widget, tk.Entry):      # ttk's Spinbox is one too
             return  # typing in the minutes box
         self._toggle()
 
@@ -530,16 +638,14 @@ class App:
     def _toggle(self):
         if self.engine.playing:
             self.engine.stop(self.root)
-            self.play_btn._bg = "#30d158"
-            self.play_btn.configure(text="▶  PLAY", bg="#30d158", fg="#0b1a10")
+            self.play_btn.configure(text="▶  Play", style="Play.TButton")
         else:
             try:
                 self.engine.start()
             except Exception as e:  # noqa: BLE001
                 messagebox.showerror("Audio error", f"Could not open audio output:\n\n{e}")
                 return
-            self.play_btn._bg = "#ff453a"
-            self.play_btn.configure(text="■  STOP", bg="#ff453a", fg="#ffffff")
+            self.play_btn.configure(text="■  Stop", style="Stop.TButton")
 
     # -- export ------------------------------------------------------------
     def _export(self):
@@ -547,10 +653,10 @@ class App:
             return
         try:
             minutes = float(self.minutes.get())
-            if minutes <= 0:
+            if not 0 < minutes <= MAX_MINUTES:
                 raise ValueError
         except ValueError:
-            messagebox.showerror("Export", "Enter a valid number of minutes.")
+            messagebox.showerror("Export", f"Enter a number of minutes, up to {MAX_MINUTES}.")
             return
         c, b = self.k_carrier.value, self.k_beat.value
         path = filedialog.asksaveasfilename(
@@ -564,8 +670,9 @@ class App:
                   "noise": self.k_noise.value / 100, "balance": self.k_balance.value / 100}
         self._exporting = True
         self.export_btn.configure(text="Saving…")
-        threading.Thread(target=self._render_file, args=(path, minutes, params),
-                         daemon=True).start()
+        self._export_thread = threading.Thread(
+            target=self._render_file, args=(path, minutes, params), daemon=True)
+        self._export_thread.start()
         self._poll_export()
 
     def _poll_export(self):
@@ -623,14 +730,16 @@ class App:
 
     def _export_done(self, path, err):
         self._exporting = False
-        self.export_btn.configure(text="💾  Save WAV")
+        self.export_btn.configure(text="Save WAV")
         if err:
             messagebox.showerror("Export failed", str(err))
         else:
-            self.status.configure(text=f"Saved: {os.path.basename(path)}", fg="#30d158")
+            self._say(f"Saved: {os.path.basename(path)}", GOOD)
 
     def _on_close(self):
         self._closing = True
+        if self._export_thread:
+            self._export_thread.join(5)     # let it delete the half-written file
         self.engine.shutdown()
         self.root.destroy()
 
@@ -643,7 +752,14 @@ def main():
         except Exception:  # noqa: BLE001
             pass
     root = tk.Tk()
-    App(root)
+    app = App(root)
+    if "--selftest" in sys.argv:    # the release build checks that the exe really starts
+        root.update()
+        app.synth.env_target = 1.0
+        ok = float(np.abs(app.synth.render(SAMPLE_RATE)).max()) > 0.05
+        sd.query_hostapis()
+        app._on_close()
+        sys.exit(0 if ok else 1)
     root.mainloop()
 
 
