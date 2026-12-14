@@ -263,6 +263,16 @@ ACCENT = "#ffb04a"
 GOOD = "#7fd684"
 GRAD = ("#9a3600", "#ffa31a")   # title gradient, left to right
 
+# The first version's look ("Old look"): near-black, with a colour for each knob
+OLD_BG = "#14161b"
+OLD_PANEL = "#1c1f26"
+OLD_TRACK = "#2b2f39"
+OLD_BTN = "#262a33"
+OLD_TEXT = "#e6e8ee"
+OLD_DIM = "#8a90a0"
+OLD_BLUE, OLD_PURPLE, OLD_GREEN, OLD_ORANGE, OLD_PINK = "#5ac8fa", "#bf5af2", "#30d158", "#ff9f0a", "#ff6482"
+OLD_RED = "#ff453a"
+
 
 def blend(t):
     """Colour at t (0..1) along the title gradient."""
@@ -279,7 +289,8 @@ SETTINGS_PATH = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/
                              "settings.json")
 # Text uses these named fonts (size, bold), so switching the family changes every open window at once.
 FONTS = {"BB8": (8, False), "BB9": (9, False), "BB10": (10, False), "BB10b": (10, True), "BB11b": (11, True),
-         "BB14b": (14, True)}
+         "BB14b": (14, True), "BB8b": (8, True), "BB9b": (9, True), "BB12b": (12, True), "BB18": (18, False),
+         "BB18b": (18, True)}
 SYSTEM_FONTS = ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont", "TkSmallCaptionFont",
                 "TkIconFont", "TkTooltipFont")      # what widgets that don't name a font get
 
@@ -316,7 +327,7 @@ def save_settings(s):
         pass        # it just won't be remembered
 
 
-def apply_theme(root):
+def apply_theme(root, old=False):
     st = ttk.Style(root)
     st.theme_use("clam")        # the native Windows theme ignores colours
     st.configure(".", background=BG, foreground=FG, fieldbackground=FIELD, troughcolor=SHADOW,
@@ -338,6 +349,22 @@ def apply_theme(root):
                  darkcolor=SHADOW)
     st.configure("TLabelframe.Label", background=BG, foreground=ACCENT)
     st.configure("Dim.TLabel", foreground=DIM, font="BB9")
+    st.configure("TCheckbutton", indicatorbackground=FIELD, indicatorforeground=ORANGE,
+                 upperbordercolor=SHADOW, lowerbordercolor=LIGHT)
+    st.map("TCheckbutton", background=[("active", BG)], indicatorbackground=[("pressed", BTN)])
+    st.configure("Old.TCheckbutton", background=OLD_BG, foreground=OLD_DIM, indicatorbackground=OLD_BTN,
+                 indicatorforeground=OLD_BLUE, upperbordercolor=OLD_TRACK, lowerbordercolor=OLD_TRACK, font="BB8")
+    st.map("Old.TCheckbutton", background=[("active", OLD_BG)], foreground=[("active", OLD_TEXT)],
+           indicatorbackground=[("pressed", OLD_TRACK)])
+
+    root.option_clear()
+    root.configure(bg=OLD_BG if old else BG)
+    captions = (None, None) if old else ("#2b2b2b", SELECT)
+    root.bind_class("Tk", "<Map>", lambda e: color_caption(e.widget, captions[0]))
+    root.bind_class("Toplevel", "<Map>", lambda e: color_caption(e.widget, captions[1]))
+    color_caption(root, captions[0])
+    if old:
+        return      # pop-ups keep Windows' own colours, as they did
 
     # classic Tk widgets (the type-a-value pop-up) read these
     for pattern, value in (("*background", BG), ("*foreground", FG),
@@ -348,13 +375,10 @@ def apply_theme(root):
         root.option_add(pattern, value, 60)
     root.option_add("*Entry.background", FIELD, 70)
     root.option_add("*Button.background", BTN, 70)
-    root.configure(bg=BG)
-    root.bind_class("Tk", "<Map>", lambda e: color_caption(e.widget, "#2b2b2b"), add="+")
-    root.bind_class("Toplevel", "<Map>", lambda e: color_caption(e.widget, SELECT), add="+")
 
 
 def color_caption(win, color):
-    """Colour the real Windows title bar (Windows 11; older versions ignore it)."""
+    """Colour the real Windows title bar (Windows 11; older versions ignore it). None: Windows' own colours."""
     if sys.platform != "win32":
         return
     try:
@@ -367,8 +391,8 @@ def color_caption(win, color):
         if not hwnd:
             return
         for attr, c in ((35, color), (36, "#ffffff"), (34, EDGE)):  # caption, its text, border
-            cr, cg, cb = (int(c[i:i + 2], 16) for i in (1, 3, 5))
-            val = ctypes.c_int(cr | (cg << 8) | (cb << 16))
+            cr, cg, cb = (int((c or EDGE)[i:i + 2], 16) for i in (1, 3, 5))
+            val = ctypes.c_uint(cr | (cg << 8) | (cb << 16) if color else 0xFFFFFFFF)
             dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), attr, ctypes.byref(val), 4)
     except Exception:  # noqa: BLE001
         pass
@@ -403,13 +427,14 @@ class TitleBar(tk.Canvas):
 class Knob(tk.Canvas):
     START_ANGLE = 225   # degrees (tk: counter-clockwise from 3 o'clock)
     SWEEP = 270
+    BACK, CAPTION = BG, 20      # background; room for the name under the dial
 
     def __init__(self, master, label, vmin, vmax, value, unit="", log=False,
                  fmt="{:.1f}", command=None, size=128, centered=False):
         # scale with display DPI so the text (which Tk scales) still fits
         self.zoom = ui_scale(master)
         size = int(size * self.zoom)
-        super().__init__(master, width=size, height=size + int(20 * self.zoom), bg=BG,
+        super().__init__(master, width=size, height=size + int(self.CAPTION * self.zoom), bg=self.BACK,
                          highlightthickness=0, cursor="sb_v_double_arrow")
         self.label, self.unit, self.fmt = label, unit, fmt
         self.vmin, self.vmax, self.log = vmin, vmax, log
@@ -524,6 +549,53 @@ class Knob(tk.Canvas):
         self.create_text(c, s + 6 * k, text=self.label, fill=FG, font="BB10")
 
 
+class OldKnob(Knob):
+    """The first version's knob: flat, lit in a colour of its own."""
+    BACK, CAPTION = OLD_PANEL, 26
+
+    def __init__(self, *args, color, **kw):
+        self.color = color
+        super().__init__(*args, **kw)
+
+    def _draw(self):
+        self.delete("all")
+        s, k = self.size, self.zoom
+        pad, c = 14 * k, s / 2
+        box = (pad, pad, s - pad, s - pad)
+        self._arc(box, 0, 1, OLD_TRACK, 8 * k)
+        if self.p > 0.001:
+            self._arc(box, 0, self.p, self.color, 8 * k)
+        rad = c - pad - 14 * k
+        self.create_oval(c - rad, c - rad, c + rad, c + rad, fill="#252932", outline="#323743", width=2 * k)
+        ang = math.radians(self.START_ANGLE - self.SWEEP * self.p)
+        dx, dy = math.cos(ang), -math.sin(ang)
+        r0, r1 = rad - 22 * k, rad - 6 * k
+        self.create_line(c + dx * r0, c + dy * r0, c + dx * r1, c + dy * r1, fill=self.color, width=3 * k,
+                         capstyle="round")
+        self.create_text(c, c + 4 * k, text=self.fmt.format(self.value), fill=OLD_TEXT, font="BB12b")
+        if self.unit:
+            self.create_text(c, c + 20 * k, text=self.unit, fill=OLD_DIM, font="BB8")
+        self.create_text(c, s + 10 * k, text=self.label.upper(), fill=OLD_DIM, font="BB9b")
+
+
+class OldButton(tk.Label):
+    """The first version's flat button."""
+
+    def __init__(self, master, text, command, bg=OLD_BTN, fg=OLD_TEXT, width=10, font="BB10"):
+        super().__init__(master, text=text, bg=bg, fg=fg, width=width, pady=6, font=font, cursor="hand2")
+        self.face = bg
+        self.bind("<Button-1>", lambda e: command())
+        self.bind("<Enter>", lambda e: self.configure(bg=self._lighter()))
+        self.bind("<Leave>", lambda e: self.configure(bg=self.face))
+
+    def _lighter(self):
+        return "#%02x%02x%02x" % tuple(min(255, int(self.face[i:i + 2], 16) + 24) for i in (1, 3, 5))
+
+    def show(self, text, bg, fg):
+        self.face = bg
+        self.configure(text=text, bg=bg, fg=fg)
+
+
 # ----------------------------------------------------------------------------
 # Main window
 # ----------------------------------------------------------------------------
@@ -537,6 +609,7 @@ PRESETS = [
 ]
 
 
+OLD_HELP = "Drag knobs  ·  Shift = fine  ·  Double-click = type  ·  Right-click = reset"
 HELP = "Drag a knob to turn it. Shift: fine. Double-click: type. Right-click: reset. Space: play."
 MAX_MINUTES = 180
 
@@ -564,9 +637,10 @@ class App:
         self.engine = AudioEngine()
         self.synth = self.engine.synth
 
-        self.modern = tk.BooleanVar(root, value=bool(load_settings().get("segoe_font")))
+        saved = load_settings()
+        self.modern = tk.BooleanVar(root, value=bool(saved.get("segoe_font")))
+        self.old = tk.BooleanVar(root, value=bool(saved.get("old_look")))
         use_font(root, self.modern.get())
-        apply_theme(root)
         root.title("Binaural Beats")
         root.resizable(False, False)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -575,6 +649,102 @@ class App:
         except tk.TclError:
             pass    # no icon file next to the script, or not on Windows
 
+        # clicking anywhere else leaves the minutes box, so space plays again
+        root.bind("<Button-1>", lambda e: None if isinstance(e.widget, (tk.Entry, tk.Spinbox))
+                  else root.focus_set())
+        root.bind("<space>", self._space)
+        self._exporting = False
+        self._export_thread = None
+        self._closing = False
+        self._export_q = queue.Queue()
+        self._build()
+
+    def _build(self):
+        """(Re)build the window in the chosen look. Knobs, minutes, sound and a running export carry over."""
+        root, old = self.root, self.old.get()
+        knobs = [k.value for k in self._knobs()] if hasattr(self, "k_carrier") else []
+        minutes = self.minutes.get() if knobs else "10"
+        for w in root.winfo_children():
+            w.destroy()
+        apply_theme(root, old)
+        (self._build_old if old else self._build_me)()
+        for k, v in zip(self._knobs(), knobs):
+            k.set(v, notify=False)
+        self.minutes.delete(0, "end")
+        self.minutes.insert(0, minutes)
+        if self._exporting:
+            self.export_btn.configure(text="Saving…")
+        self._show_playing()
+        self._update_readout()
+        # keep this size: a long file name in the status line must not stretch the window
+        self._fit()
+
+    def _knobs(self):
+        return self.k_carrier, self.k_beat, self.k_volume, self.k_noise, self.k_balance
+
+    def _build_old(self):
+        """The first version's window."""
+        root = self.root
+        hdr = tk.Frame(root, bg=OLD_BG)
+        hdr.pack(fill="x", padx=18, pady=(14, 4))
+        tk.Label(hdr, text="BINAURAL", bg=OLD_BG, fg=OLD_BLUE, font="BB18b").pack(side="left")
+        tk.Label(hdr, text=" BEATS", bg=OLD_BG, fg=OLD_TEXT, font="BB18").pack(side="left")
+        tk.Label(hdr, text="🎧 use headphones", bg=OLD_BG, fg=OLD_DIM, font="BB9").pack(side="right")
+
+        panel = tk.Frame(root, bg=OLD_PANEL, padx=10, pady=12)
+        panel.pack(padx=18, pady=6)
+        self.k_carrier = OldKnob(panel, "Carrier", 40, 1000, 200, "Hz", log=True, fmt="{:.1f}", color=OLD_BLUE,
+                                 command=lambda v: self._param("carrier", v))
+        self.k_beat = OldKnob(panel, "Beat", 0.5, 45, 10, "Hz", log=True, fmt="{:.2f}", color=OLD_PURPLE,
+                              command=lambda v: self._param("beat", v))
+        self.k_volume = OldKnob(panel, "Volume", 0, 100, 50, "%", fmt="{:.0f}", color=OLD_GREEN,
+                                command=lambda v: self._param("volume", v / 100))
+        self.k_noise = OldKnob(panel, "Pink noise", 0, 100, 0, "%", fmt="{:.0f}", color=OLD_ORANGE,
+                               command=lambda v: self._param("noise", v / 100))
+        self.k_balance = OldKnob(panel, "Balance", -100, 100, 0, "L ⟷ R", fmt="{:+.0f}", color=OLD_PINK,
+                                 command=lambda v: self._param("balance", v / 100))
+        for i, k in enumerate(self._knobs()):
+            k.grid(row=0, column=i, padx=6)
+
+        self.readout = tk.Label(root, bg=OLD_BG, fg=OLD_TEXT, font=("Consolas", 11))
+        self.readout.pack(pady=(8, 0))
+        self.band = tk.Label(root, bg=OLD_BG, fg=OLD_PURPLE, font="BB10b")
+        self.band.pack()
+
+        pf = tk.Frame(root, bg=OLD_BG)
+        pf.pack(pady=(10, 4))
+        tk.Label(pf, text="PRESETS", bg=OLD_BG, fg=OLD_DIM, font="BB8b").pack(side="left", padx=(0, 8))
+        for name, c, b, desc in PRESETS:
+            btn = OldButton(pf, name, lambda c=c, b=b: self._preset(c, b), width=7)
+            btn.pack(side="left", padx=3)
+            self._hint(btn, desc)
+
+        tf = tk.Frame(root, bg=OLD_BG)
+        tf.pack(pady=(10, 4))
+        self.play_btn = OldButton(tf, "▶  PLAY", self._toggle, width=12, font="BB10b")
+        self.play_btn.pack(side="left", padx=6)
+        tk.Label(tf, text="Export", bg=OLD_BG, fg=OLD_DIM, font="BB9").pack(side="left", padx=(18, 4))
+        self.minutes = tk.Spinbox(tf, from_=1, to=MAX_MINUTES, width=4, justify="center", bg=OLD_BTN, fg=OLD_TEXT,
+                                  buttonbackground=OLD_BTN, insertbackground=OLD_TEXT, relief="flat", font="BB10")
+        self.minutes.pack(side="left")
+        tk.Label(tf, text="min", bg=OLD_BG, fg=OLD_DIM, font="BB9").pack(side="left", padx=(4, 6))
+        self.export_btn = OldButton(tf, "💾  Save WAV", self._export, width=12)
+        self.export_btn.pack(side="left")
+
+        self.status = tk.Label(root, text=OLD_HELP, bg=OLD_BG, fg=OLD_DIM, font="BB8")
+        self.status.pack(fill="x", padx=18, pady=(6, 4))
+        looks = tk.Frame(root, bg=OLD_BG)
+        looks.pack(pady=(0, 12))
+        self._look_boxes(looks, "Old.TCheckbutton")
+
+    def _look_boxes(self, parent, style="TCheckbutton"):
+        for text, var, command in (("Old look", self.old, self._set_look), ("Newer font", self.modern, self._set_font)):
+            ttk.Checkbutton(parent, text=text, variable=var, command=command, style=style,
+                            takefocus=False).pack(side="left", padx=(10, 0))
+
+    def _build_me(self):
+        """The Windows ME look."""
+        root = self.root
         TitleBar(root, "Binaural Beats", "Use headphones").pack(fill="x")
         body = ttk.Frame(root, padding=(14, 10, 14, 10))
         body.pack(fill="both", expand=True)
@@ -594,8 +764,7 @@ class App:
         self.k_balance = Knob(panel, "Balance", -100, 100, 0, "L / R", fmt="{:+.0f}",
                               centered=True,
                               command=lambda v: self._param("balance", v / 100))
-        for i, k in enumerate((self.k_carrier, self.k_beat, self.k_volume,
-                               self.k_noise, self.k_balance)):
+        for i, k in enumerate(self._knobs()):
             k.grid(row=0, column=i, padx=4)
 
         # -- readout -------------------------------------------------------
@@ -620,7 +789,6 @@ class App:
         ef.pack(side="left", fill="y")
         self.minutes = ttk.Spinbox(ef, from_=1, to=MAX_MINUTES, width=4, justify="center",
                                    font="BB10")
-        self.minutes.set("10")
         self.minutes.pack(side="left")
         ttk.Label(ef, text="min", style="Dim.TLabel").pack(side="left", padx=(4, 8))
         self.export_btn = self._button(ef, "Save WAV", self._export, width=11)
@@ -632,22 +800,11 @@ class App:
         # -- status --------------------------------------------------------
         foot = ttk.Frame(body)
         foot.pack(fill="x", pady=(8, 0))
-        ttk.Checkbutton(foot, text="Newer font", variable=self.modern, command=self._set_font,
-                        takefocus=False).pack(side="right")
+        looks = ttk.Frame(foot)
+        looks.pack(side="right")
+        self._look_boxes(looks)
         self.status = ttk.Label(foot, text=HELP, style="Dim.TLabel", anchor="center")
         self.status.pack(side="left", fill="x", expand=True)
-
-        # clicking anywhere else leaves the minutes box, so space plays again
-        root.bind("<Button-1>", lambda e: None if isinstance(e.widget, tk.Entry)
-                  else root.focus_set())
-        root.bind("<space>", self._space)
-        self._exporting = False
-        self._export_thread = None
-        self._closing = False
-        self._export_q = queue.Queue()
-        self._update_readout()
-        # keep this size: a long file name in the status line must not stretch the window
-        self._fit()
 
     # -- helpers -----------------------------------------------------------
     @staticmethod
@@ -663,15 +820,29 @@ class App:
     def _set_font(self):
         use_font(self.root, self.modern.get())
         save_settings({**load_settings(), "segoe_font": self.modern.get()})
-        self._say(HELP)
+        self._help()
         self._fit()
 
-    def _say(self, text, color=DIM):
-        self.status.configure(text=text, foreground=color)
+    def _set_look(self):
+        save_settings({**load_settings(), "old_look": self.old.get()})
+        self.root.after_idle(self._build)       # not from inside the checkbox that's about to go
+
+    def _say(self, text, color=DIM, old_color=OLD_DIM):
+        self.status.configure(text=text, foreground=old_color if self.old.get() else color)
+
+    def _help(self):
+        self._say(OLD_HELP if self.old.get() else HELP)
 
     def _hint(self, widget, text):
-        widget.bind("<Enter>", lambda e: self._say(text, ACCENT), add="+")
-        widget.bind("<Leave>", lambda e: self._say(HELP), add="+")
+        widget.bind("<Enter>", lambda e: self._say(text, ACCENT, OLD_TEXT), add="+")
+        widget.bind("<Leave>", lambda e: self._help(), add="+")
+
+    def _show_playing(self):
+        on = self.engine.playing
+        if self.old.get():
+            self.play_btn.show(*(("■  STOP", OLD_RED, "#ffffff") if on else ("▶  PLAY", OLD_GREEN, "#0b1a10")))
+        else:
+            self.play_btn.configure(text="■  Stop" if on else "▶  Play", style="Stop.TButton" if on else "Play.TButton")
 
     def _param(self, key, value):
         self.synth.set(key, value)
@@ -684,7 +855,7 @@ class App:
         self.band.configure(text=f"{band_name(b)} range")
 
     def _space(self, e):
-        if isinstance(e.widget, tk.Entry):      # ttk's Spinbox is one too
+        if isinstance(e.widget, (tk.Entry, tk.Spinbox)):      # ttk's Spinbox is one too
             return  # typing in the minutes box
         self._toggle()
 
@@ -695,14 +866,13 @@ class App:
     def _toggle(self):
         if self.engine.playing:
             self.engine.stop(self.root)
-            self.play_btn.configure(text="▶  Play", style="Play.TButton")
         else:
             try:
                 self.engine.start()
             except Exception as e:  # noqa: BLE001
                 messagebox.showerror("Audio error", f"Could not open audio output:\n\n{e}")
                 return
-            self.play_btn.configure(text="■  Stop", style="Stop.TButton")
+        self._show_playing()
 
     # -- export ------------------------------------------------------------
     def _export(self):
@@ -787,11 +957,11 @@ class App:
 
     def _export_done(self, path, err):
         self._exporting = False
-        self.export_btn.configure(text="Save WAV")
+        self.export_btn.configure(text="💾  Save WAV" if self.old.get() else "Save WAV")
         if err:
             messagebox.showerror("Export failed", str(err))
         else:
-            self._say(f"Saved: {os.path.basename(path)}", GOOD)
+            self._say(f"Saved: {os.path.basename(path)}", GOOD, OLD_GREEN)
 
     def _on_close(self):
         self._closing = True
@@ -811,7 +981,10 @@ def main():
     root = tk.Tk()
     app = App(root)
     if "--selftest" in sys.argv:    # the release build checks that the exe really starts
-        root.update()
+        for look in (not app.old.get(), app.old.get()):
+            app.old.set(look)
+            app._build()
+            root.update()
         app.synth.env_target = 1.0
         ok = float(np.abs(app.synth.render(SAMPLE_RATE)).max()) > 0.05
         sd.query_hostapis()

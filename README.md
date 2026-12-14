@@ -7,6 +7,8 @@ A small desktop app that plays binaural beats in real time. You tune it with rot
 - Presets for the Delta, Theta, Alpha, Beta and Gamma bands.
 - Export a WAV of any length (1–180 min) with fade in/out.
 
+- **Old look** brings back the first version's near-black window with coloured knobs, and **Newer font** switches to Segoe UI.
+
 ![The app window](screenshot.png)
 
 ## Download
