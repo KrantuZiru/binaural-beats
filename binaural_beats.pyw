@@ -20,6 +20,7 @@ Dependencies: numpy, sounddevice  (the app offers to install them if missing)
 
 import os
 import sys
+import json
 import math
 import queue
 import threading
@@ -274,28 +275,69 @@ def ui_scale(widget):
     return max(1.0, widget.winfo_fpixels("1i") / 96.0)
 
 
+SETTINGS_PATH = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), "BinauralBeats",
+                             "settings.json")
+# Text uses these named fonts (size, bold), so switching the family changes every open window at once.
+FONTS = {"BB8": (8, False), "BB9": (9, False), "BB10": (10, False), "BB10b": (10, True), "BB11b": (11, True),
+         "BB14b": (14, True)}
+SYSTEM_FONTS = ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont", "TkSmallCaptionFont",
+                "TkIconFont", "TkTooltipFont")      # what widgets that don't name a font get
+
+
+def use_font(root, modern):
+    """Windows 9x's own MS Sans Serif, or Segoe UI when modern."""
+    tcl = root.tk.call
+    for name, (size, strong) in FONTS.items():
+        family = "Segoe UI" if modern else "MS Sans Serif"
+        verb = "configure" if name in root.tk.splitlist(tcl("font", "names")) else "create"
+        tcl("font", verb, name, "-family", family, "-size", size, "-weight", "bold" if strong else "normal")
+    for name in SYSTEM_FONTS:
+        try:
+            tcl("font", "configure", name, "-family", "Segoe UI" if modern else "MS Sans Serif")
+        except tk.TclError:
+            pass
+
+
+def load_settings():
+    try:
+        with open(SETTINGS_PATH, encoding="utf-8") as f:
+            s = json.load(f)
+        return s if isinstance(s, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(s):
+    try:
+        os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
+        with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+            json.dump(s, f, indent=2)
+    except OSError:
+        pass        # it just won't be remembered
+
+
 def apply_theme(root):
     st = ttk.Style(root)
     st.theme_use("clam")        # the native Windows theme ignores colours
     st.configure(".", background=BG, foreground=FG, fieldbackground=FIELD, troughcolor=SHADOW,
                  bordercolor=EDGE, lightcolor=LIGHT, darkcolor=SHADOW, focuscolor=ORANGE,
                  selectbackground=SELECT, selectforeground="#ffffff", insertcolor=FG,
-                 arrowcolor=FG, font=("Segoe UI", 10))
+                 arrowcolor=FG, font="BB10")
     st.configure("TButton", background=BTN, padding=(8, 4))
     st.map("TButton", background=[("pressed", "#383838"), ("active", BTN_HOT)],
            lightcolor=[("pressed", SHADOW)], darkcolor=[("pressed", LIGHT)])
     st.configure("Play.TButton", background=ORANGE, foreground="#1c1c1c", lightcolor="#ffc56e",
-                 darkcolor=SELECT, font=("Segoe UI", 10, "bold"))
+                 darkcolor=SELECT, font="BB10b")
     st.map("Play.TButton", background=[("pressed", "#e07f00"), ("active", "#ffad42")],
            lightcolor=[("pressed", SELECT)], darkcolor=[("pressed", "#ffc56e")])
-    st.configure("Stop.TButton", font=("Segoe UI", 10, "bold"))
+    st.configure("Stop.TButton", font="BB10b")
     st.configure("TSpinbox", background=BTN, lightcolor=FIELD, darkcolor=FIELD)
     st.map("TSpinbox", bordercolor=[("focus", ORANGE)], lightcolor=[("focus", ORANGE)],
            darkcolor=[("focus", ORANGE)])
     st.configure("TLabelframe", background=BG, bordercolor=EDGE, lightcolor=LIGHT,
                  darkcolor=SHADOW)
     st.configure("TLabelframe.Label", background=BG, foreground=ACCENT)
-    st.configure("Dim.TLabel", foreground=DIM, font=("Segoe UI", 9))
+    st.configure("Dim.TLabel", foreground=DIM, font="BB9")
 
     # classic Tk widgets (the type-a-value pop-up) read these
     for pattern, value in (("*background", BG), ("*foreground", FG),
@@ -350,9 +392,9 @@ class TitleBar(tk.Canvas):
         self.create_image(0, 0, anchor="nw", image=self._img)
         self.create_line(0, h - 1, w, h - 1, fill=EDGE)
         self.create_text(14, h // 2, anchor="w", text=self._title, fill="#ffffff",
-                         font=("Segoe UI", 14, "bold"))
+                         font="BB14b")
         self.create_text(w - 14, h // 2, anchor="e", text=self._note, fill="#1c1c1c",
-                         font=("Segoe UI", 10, "bold"))
+                         font="BB10b")
 
 
 # ----------------------------------------------------------------------------
@@ -476,10 +518,10 @@ class Knob(tk.Canvas):
                          fill=ORANGE, width=4 * k, capstyle="round")
 
         self.create_text(c, c - (4 * k if self.unit else 0), text=self.fmt.format(self.value),
-                         fill=FG, font=("Segoe UI", 11, "bold"))
+                         fill=FG, font="BB11b")
         if self.unit:
-            self.create_text(c, c + 12 * k, text=self.unit, fill=DIM, font=("Segoe UI", 8))
-        self.create_text(c, s + 6 * k, text=self.label, fill=FG, font=("Segoe UI", 10))
+            self.create_text(c, c + 12 * k, text=self.unit, fill=DIM, font="BB8")
+        self.create_text(c, s + 6 * k, text=self.label, fill=FG, font="BB10")
 
 
 # ----------------------------------------------------------------------------
@@ -522,6 +564,8 @@ class App:
         self.engine = AudioEngine()
         self.synth = self.engine.synth
 
+        self.modern = tk.BooleanVar(root, value=bool(load_settings().get("segoe_font")))
+        use_font(root, self.modern.get())
         apply_theme(root)
         root.title("Binaural Beats")
         root.resizable(False, False)
@@ -559,7 +603,7 @@ class App:
         screen.pack(fill="x", pady=(10, 0))
         self.readout = tk.Label(screen, bg=FIELD, fg=FG, font=("Consolas", 11))
         self.readout.pack(side="left", padx=10, pady=6)
-        self.band = tk.Label(screen, bg=FIELD, fg=ORANGE, font=("Segoe UI", 10, "bold"))
+        self.band = tk.Label(screen, bg=FIELD, fg=ORANGE, font="BB10b")
         self.band.pack(side="right", padx=10)
 
         # -- presets and export --------------------------------------------
@@ -575,7 +619,7 @@ class App:
         ef = ttk.Labelframe(row, text="Export", padding=(8, 6))
         ef.pack(side="left", fill="y")
         self.minutes = ttk.Spinbox(ef, from_=1, to=MAX_MINUTES, width=4, justify="center",
-                                   font=("Segoe UI", 10))
+                                   font="BB10")
         self.minutes.set("10")
         self.minutes.pack(side="left")
         ttk.Label(ef, text="min", style="Dim.TLabel").pack(side="left", padx=(4, 8))
@@ -586,8 +630,12 @@ class App:
         self.play_btn.pack(fill="x", pady=(10, 0), ipady=3)
 
         # -- status --------------------------------------------------------
-        self.status = ttk.Label(body, text=HELP, style="Dim.TLabel", anchor="center")
-        self.status.pack(fill="x", pady=(8, 0))
+        foot = ttk.Frame(body)
+        foot.pack(fill="x", pady=(8, 0))
+        ttk.Checkbutton(foot, text="Newer font", variable=self.modern, command=self._set_font,
+                        takefocus=False).pack(side="right")
+        self.status = ttk.Label(foot, text=HELP, style="Dim.TLabel", anchor="center")
+        self.status.pack(side="left", fill="x", expand=True)
 
         # clicking anywhere else leaves the minutes box, so space plays again
         root.bind("<Button-1>", lambda e: None if isinstance(e.widget, tk.Entry)
@@ -599,8 +647,7 @@ class App:
         self._export_q = queue.Queue()
         self._update_readout()
         # keep this size: a long file name in the status line must not stretch the window
-        root.update_idletasks()
-        root.geometry(f"{root.winfo_reqwidth()}x{root.winfo_reqheight()}")
+        self._fit()
 
     # -- helpers -----------------------------------------------------------
     @staticmethod
@@ -608,6 +655,16 @@ class App:
         # takefocus off: space always means play/stop, never "press the focused button"
         return ttk.Button(parent, text=text, command=cmd, width=width, style=style,
                           takefocus=False, cursor="hand2")
+
+    def _fit(self):
+        self.root.update_idletasks()
+        self.root.geometry(f"{self.root.winfo_reqwidth()}x{self.root.winfo_reqheight()}")
+
+    def _set_font(self):
+        use_font(self.root, self.modern.get())
+        save_settings({**load_settings(), "segoe_font": self.modern.get()})
+        self._say(HELP)
+        self._fit()
 
     def _say(self, text, color=DIM):
         self.status.configure(text=text, foreground=color)
