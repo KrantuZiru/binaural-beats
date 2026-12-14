@@ -1,4 +1,4 @@
-**New in 1.0.1:** the classic Windows font. For Segoe UI, tick **Newer font** at the bottom right.
+**New in 1.0.2:** tick **Old look** at the bottom for the first version's dark window with coloured knobs. The sound and your settings carry on while you switch.
 
 Download **BinauralBeats.exe** and run it: no install and no Python needed (64-bit Windows; tested on Windows 11). Use headphones, since each ear gets a different tone.
 
