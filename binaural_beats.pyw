@@ -28,7 +28,7 @@ import wave
 import tkinter as tk
 from tkinter import messagebox, simpledialog, filedialog, ttk
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 
 # ----------------------------------------------------------------------------
